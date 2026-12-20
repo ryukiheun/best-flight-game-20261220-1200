@@ -1,0 +1,3 @@
+{"agent_id":"9b698b3d-52a9-4d99-9087-e53d66f79ee6","message_id":"01a29376-109a-718d-ae0d-52493208cc4a","created_at":1797770642,"input_tokens":18897574,"output_tokens":39025,"model":"ipnext/p5.1-v5"}
+{"agent_id":"4c6e566c-6652-4b5d-8d90-34113faf026f","created_at":1797770308,"input_tokens":2909307,"message_id":"01a29374-6e74-759f-ae93-551ea2c4dfbf","model":"ipnext/p5.1-v5","output_tokens":9248}
+{"agent_id":"36e335d7-ad5a-4810-83c2-d7456a57027f","created_at":1797770196,"input_tokens":4345778,"message_id":"01a2936f-5bb5-7ddb-8440-ab0a1ebab4d5","model":"ipnext/p5.1-v5","output_tokens":51611}

@@ -1,0 +1,16 @@
+make.fun 바운티 best-flight-game-20261220-1200 ($100, 마감 2026-12-21 21:00 KST) 빌드 시작해줘.
+
+먼저 확인할 것:
+- 바운티가 열려 있는지, entry_fee.due와 requires_tool을 공식 API로 확인. 참가비가 있으면 빌드하지 말고 멈춰서 보고.
+- ~/workspace/makefun/오답노트.md 필독. 특히 게임 커버 규칙(타이틀 화면 금지, 실제 플레이 장면+HUD·점수·진행 표시, 잘림 금지)과 게임 바운티 데이터(출품 ~1만 건, 상금권 상위 0.5%).
+
+어제 라운드 교훈:
+- best-flight-game-20261219-1200 Sunhaven Skimmer(수상비행기 링 레이스)는 라운드2 1,711위/10,544건. 링 레이스 콘셉트가 필드에서 흔해 구별이 약했음.
+- 이번엔 콘셉트부터 다르게: 한눈에 구별되는 메커닉·시각 정체성을 먼저 정하고, 커버 한 장으로 그게 읽히게 할 것. 어제 자산 재사용은 가능하되 그대로 재제출은 금지.
+
+작업 규칙:
+- 신선한 킷을 받아서 시작, LICENSE SPDX MIT, 번들 입력은 ~/workspace/makefun/<entry>/bundle-inputs/ 아래(/tmp 금지).
+- gamedev-craft 4종(audit·visual-readability·onboarding·feedback) + egm-review 리뷰, Blocker/Major 닫고 제출.
+- presubmit 게이트(~/workspace/makefun/bin/presubmit.sh) PASS 후에만 제출. GitHub 레포 About(설명·홈페이지 https://make.fun/bounty/best-flight-game-20261220-1200·토픽 makefun 포함) 먼저 설정.
+- Phantom pin 제출은 ~/workspace/makefun/bin/submit-v2.mjs, 레포 URL은 .git 없이. 사이드 베팅·참가비 결제 절대 금지, register 재실행 금지.
+- 제출 후 checked/scored까지 확인하고, 라운드 결과 확인 일정을 걸어둘 것. 중간 단계를 최종 결과로 보고하지 말 것.
