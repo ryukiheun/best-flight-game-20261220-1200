@@ -3,7 +3,7 @@
 // and the red-and-white bomber in chase and cockpit views.
 
 import { WORLD, PALETTE, clamp, wrapAngle } from "./config.js";
-import { terrainHeight, groundKind, ROADS, RIVER } from "./world.js";
+import { terrainHeight, groundKind, lakeEllipse, ROADS, RIVER } from "./world.js";
 import { hash2 } from "./random.js";
 import { targetFire, predictImpact } from "./game.js";
 
@@ -183,6 +183,114 @@ function clipNear(points) {
   return out;
 }
 
+// Lake surface polish, no fluid sim: quantized depth bands (bright
+// shallows at the shore, deep blue at the centre), a caustic lattice in
+// the shallows, seeded sun sparkles that twinkle in time buckets, and a
+// foam band lapping the shoreline. Everything is hash-seeded, so a fixed
+// shot time always renders the same water.
+const DEPTH_BANDS = ["#6fd8d2", "#2fb9c9", "#129db8", "#0c8cab", "#087a9c"];
+
+function waterDepthColor(midX, midY, gx, gy) {
+  const ellipse = lakeEllipse(midX, midY);
+  const depth = clamp(1 - ellipse, 0, 1);
+  // Band by ellipse thresholds so the deepest shade is only the centre
+  // patch, not most of the lake.
+  const band = ellipse > 0.82 ? 0 : ellipse > 0.62 ? 1 : ellipse > 0.4 ? 2 : ellipse > 0.18 ? 3 : 4;
+  // A hash nudge keeps neighbouring facets from banding too cleanly.
+  const nudged = clamp(band + (hash2(gx * 7 + 1, gy * 7 + 3) > 0.86 ? 1 : 0), 0, DEPTH_BANDS.length - 1);
+  return { color: DEPTH_BANDS[nudged], depth };
+}
+
+function drawLakeSurface(ctx, view, state, waterCells) {
+  const timeBucket = Math.floor(state.time * 2.5);
+  ctx.lineCap = "round";
+  for (const cell of waterCells) {
+    if (cell.depth > 2700) continue;
+    const cx = cell.midX;
+    const cy = cell.midY;
+    // Caustics: short bright lattice strokes, only where the water is
+    // shallow enough for sunlight to reach the lake bed.
+    if (cell.waterDepth < 0.42) {
+      const marks = cell.waterDepth < 0.2 ? 3 : 2;
+      for (let i = 0; i < marks; i += 1) {
+        const ox = (hash2(cell.gx * 13 + i, cell.gy * 17) - 0.5) * 104;
+        const oy = (hash2(cell.gx * 19, cell.gy * 23 + i) - 0.5) * 104;
+        const p = view.project(cx + ox, cy + oy, WORLD.waterLevel + 2);
+        if (!p || p.x < -30 || p.x > view.w + 30 || p.y < -20 || p.y > view.h + 20) continue;
+        const pulse = 0.5 + 0.5 * Math.sin(state.time * 2.4 + hash2(cell.gx + i, cell.gy) * 6.28);
+        const alpha = Math.round((0.16 + pulse * 0.3) * 4) / 4;
+        const len = clamp(30 * p.scale, 4, 34);
+        ctx.strokeStyle = "rgba(220,255,248," + alpha + ")";
+        ctx.lineWidth = clamp(3.4 * p.scale, 1, 3.6);
+        ctx.beginPath();
+        ctx.moveTo(p.x - len, p.y);
+        ctx.quadraticCurveTo(p.x, p.y - len * 0.22, p.x + len, p.y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(p.x - len * 0.55, p.y + len * 0.3);
+        ctx.quadraticCurveTo(p.x, p.y + len * 0.12, p.x + len * 0.55, p.y + len * 0.3);
+        ctx.stroke();
+      }
+    }
+    // Sun sparkles: a seeded minority of cells flash a white-gold
+    // fragment for one time bucket, then go dark again.
+    if (hash2(cell.gx * 31 + timeBucket * 101, cell.gy * 37) > 0.88) {
+      const ox = (hash2(cell.gx * 41, cell.gy * 43 + timeBucket) - 0.5) * 90;
+      const oy = (hash2(cell.gx * 47 + timeBucket, cell.gy * 53) - 0.5) * 90;
+      const p = view.project(cx + ox, cy + oy, WORLD.waterLevel + 2);
+      if (p && p.x > -20 && p.x < view.w + 20 && p.y > -20 && p.y < view.h + 20) {
+        const arm = clamp(11 * p.scale, 2.5, 11);
+        ctx.strokeStyle = "rgba(255,250,205,0.78)";
+        ctx.lineWidth = clamp(2.2 * p.scale, 1, 2.4);
+        ctx.beginPath();
+        ctx.moveTo(p.x - arm, p.y);
+        ctx.lineTo(p.x + arm, p.y);
+        ctx.moveTo(p.x, p.y - arm * 0.55);
+        ctx.lineTo(p.x, p.y + arm * 0.55);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, clamp(3.4 * p.scale, 1.2, 3.6), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Shoreline foam: a white band on the waterline that laps in and out,
+  // plus a broken inner line of foam flecks.
+  const lake = WORLD.lake;
+  const segments = 84;
+  for (let ring = 0; ring < 2; ring += 1) {
+    for (let i = 0; i < segments; i += 1) {
+      const a0 = (i / segments) * Math.PI * 2;
+      const a1 = ((i + 1) / segments) * Math.PI * 2;
+      if (ring === 1 && hash2(i * 3, timeBucket) < 0.42) continue;
+      const lap = Math.sin(state.time * 1.7 + a0 * 3) * 0.006;
+      const f0 = (ring === 0 ? 0.992 : 0.952) + lap;
+      const wx0 = lake.x + Math.cos(a0) * lake.rx * f0;
+      const wy0 = lake.y + Math.sin(a0) * lake.ry * f0;
+      const wx1 = lake.x + Math.cos(a1) * lake.rx * f0;
+      const wy1 = lake.y + Math.sin(a1) * lake.ry * f0;
+      // Only where the shore actually meets the water; elsewhere the
+      // ellipse line would paint foam up the hillside.
+      if (terrainHeight(wx0, wy0) > WORLD.waterLevel + 7) continue;
+      if (terrainHeight(wx1, wy1) > WORLD.waterLevel + 7) continue;
+      const p0 = view.project(wx0, wy0, WORLD.waterLevel + 2.5);
+      const p1 = view.project(wx1, wy1, WORLD.waterLevel + 2.5);
+      if (!p0 || !p1 || p0.depth > 2900) continue;
+      if (p0.x < -60 && p1.x < -60) continue;
+      if (p0.x > view.w + 60 && p1.x > view.w + 60) continue;
+      const alpha = ring === 0 ? 0.82 : 0.45;
+      ctx.strokeStyle = "rgba(248,255,255," + alpha + ")";
+      ctx.lineWidth = clamp((ring === 0 ? 11 : 6) * p0.scale, 1.4, 12);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+  }
+}
+
 function drawTerrain(ctx, view, state) {
   const step = 138;
   const radius = 2950;
@@ -218,6 +326,7 @@ function drawTerrain(ctx, view, state) {
     }
   }
   cells.sort((a, b) => b.depth - a.depth);
+  const waterCells = [];
   for (const cell of cells) {
     const clipped = clipNear(cell.corners);
     if (clipped.length < 3) continue;
@@ -227,8 +336,9 @@ function drawTerrain(ctx, view, state) {
     const shades = KIND_COLORS[kind];
     let color = shades[Math.floor(hash2(cell.gx, cell.gy) * shades.length) % shades.length];
     if (kind === "water") {
-      const shimmer = Math.sin(state.time * 2.2 + cell.gx * 1.7 + cell.gy * 2.3);
-      if (shimmer > 0.72) color = "#25bcd4";
+      const water = waterDepthColor(midX, midY, cell.gx, cell.gy);
+      color = water.color;
+      waterCells.push({ gx: cell.gx, gy: cell.gy, midX, midY, depth: cell.depth, waterDepth: water.depth });
     }
     ctx.fillStyle = color;
     ctx.strokeStyle = color;
@@ -245,6 +355,7 @@ function drawTerrain(ctx, view, state) {
     ctx.fill();
     ctx.stroke();
   }
+  drawLakeSurface(ctx, view, state, waterCells);
 }
 
 function groundCircle(ctx, view, x, y, radius, fill, stroke, width) {
@@ -524,11 +635,23 @@ function drawHouse(ctx, p, house) {
 function drawBuoy(ctx, p, buoy, state) {
   const size = clamp(17 * p.scale, 3, 30);
   const bob = Math.sin(state.time * 2.4 + buoy.y * 0.02) * size * 0.12;
-  ctx.strokeStyle = "rgba(255,255,255,0.75)";
-  ctx.lineWidth = Math.max(1.2, size * 0.1);
-  ctx.beginPath();
-  ctx.ellipse(p.x, p.y + size * 0.28, size * 1.05, size * 0.3, 0, 0, Math.PI * 2);
-  ctx.stroke();
+  // Foam rings where the water slaps the buoy: two expanding ellipses
+  // on offset phases, fading as they spread.
+  for (let ring = 0; ring < 2; ring += 1) {
+    const phase = ((state.time * 0.55 + buoy.y * 0.004 + ring * 0.5) % 1 + 1) % 1;
+    ctx.strokeStyle = "rgba(248,255,255," + (0.85 - phase * 0.6) + ")";
+    ctx.lineWidth = Math.max(1.2, size * (0.13 - phase * 0.05));
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + size * 0.28, size * (0.85 + phase * 0.95), size * (0.24 + phase * 0.3), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "rgba(248,255,255,0.8)";
+  for (let i = 0; i < 4; i += 1) {
+    const angle = hash2(Math.round(buoy.y), i * 7) * Math.PI * 2 + state.time * 0.4;
+    ctx.beginPath();
+    ctx.arc(p.x + Math.cos(angle) * size * 0.78, p.y + size * 0.28 + Math.sin(angle) * size * 0.22, Math.max(1, size * 0.09), 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.fillStyle = "#ff6d00";
   ctx.beginPath();
   ctx.arc(p.x, p.y + bob, size * 0.52, 0, Math.PI * 2);
@@ -687,7 +810,67 @@ function drawKnockdownBursts(ctx, view, state) {
   }
 }
 
+// Twin-arm V wake while scooping: two foam arms spreading from the
+// floats plus a churned centre trail, all in world space so the wake
+// stays on the lake as the plane moves through it.
+function drawScoopWake(ctx, view, state) {
+  if (!state.scooping) return;
+  const plane = state.plane;
+  const backX = -Math.sin(plane.heading);
+  const backY = -Math.cos(plane.heading);
+  const sideX = Math.cos(plane.heading);
+  const sideY = -Math.sin(plane.heading);
+  ctx.lineCap = "round";
+  for (const side of [-1, 1]) {
+    let prev = null;
+    for (let i = 0; i <= 14; i += 1) {
+      const t = i / 14;
+      const along = 26 + t * 370;
+      const spread = 38 + t * 235;
+      const wx = plane.x + backX * along + sideX * side * spread;
+      const wy = plane.y + backY * along + sideY * side * spread;
+      const p = view.project(wx, wy, WORLD.waterLevel + 3);
+      if (!p) {
+        prev = null;
+        continue;
+      }
+      if (prev) {
+        const alpha = 0.85 * (1 - t * 0.88);
+        ctx.strokeStyle = "rgba(248,255,255," + alpha + ")";
+        ctx.lineWidth = clamp((11 - t * 7) * p.scale, 1.4, 11);
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(170,235,250," + alpha * 0.5 + ")";
+        ctx.lineWidth = clamp((18 - t * 11) * p.scale, 2, 18);
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y + 3);
+        ctx.lineTo(p.x, p.y + 3);
+        ctx.stroke();
+      }
+      prev = p;
+    }
+  }
+  // Churned foam dots down the centre of the V, seeded so the trail
+  // does not shimmer randomly between frames.
+  for (let i = 0; i < 26; i += 1) {
+    const t = i / 26;
+    const along = 20 + t * 400 + hash2(i, 91) * 26;
+    const lateral = (hash2(i, 97) - 0.5) * (36 + t * 210);
+    const wx = plane.x + backX * along + sideX * lateral;
+    const wy = plane.y + backY * along + sideY * lateral;
+    const p = view.project(wx, wy, WORLD.waterLevel + 3);
+    if (!p) continue;
+    ctx.fillStyle = "rgba(248,255,255," + (0.85 - t * 0.6) + ")";
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, clamp((15 - t * 7) * p.scale, 2, 17), clamp((5 - t * 2) * p.scale, 1, 6), 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function drawWaterEffects(ctx, view, state) {
+  drawScoopWake(ctx, view, state);
   drawKnockdownBursts(ctx, view, state);
   for (const splash of state.splashes) {
     const p = view.project(splash.x, splash.y, splash.z + 5);
