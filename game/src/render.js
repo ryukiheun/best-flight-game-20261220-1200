@@ -782,6 +782,23 @@ function drawBillboards(ctx, view, state) {
 }
 
 function drawKnockdownBursts(ctx, view, state) {
+  // 2-frame white flash at the drop impact point: a small world-anchored
+  // glow under the steam burst, gone before it can cover the HUD.
+  if (state.hitFlash) {
+    const p = view.project(state.hitFlash.x, state.hitFlash.y, state.hitFlash.z);
+    if (p) {
+      const fade = clamp(1 - state.hitFlash.t / (2 / 60), 0, 1);
+      const radius = clamp(95 * p.scale, 26, 230);
+      const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, radius);
+      glow.addColorStop(0, "rgba(255,255,255," + 0.75 * fade + ")");
+      glow.addColorStop(0.45, "rgba(255,255,255," + 0.32 * fade + ")");
+      glow.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   for (const wave of state.shockwaves) {
     const grow = 1 - Math.pow(1 - wave.t / wave.life, 2);
     const alpha = clamp(1 - wave.t / wave.life, 0, 1);

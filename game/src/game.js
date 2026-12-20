@@ -59,6 +59,7 @@ export function resetMission(state) {
   state.shockwaves = [];
   state.ringFlash = null;
   state.comboFlare = null;
+  state.hitFlash = null;
   state.hitStop = 0;
   state.slowMo = 0;
   state.pendingWin = 0;
@@ -149,6 +150,15 @@ function addScore(state, points, label) {
 // Every rewarding event (knockdown, direct hit, combo chain, tank full)
 // fires a rising score popup at the event's world position, a particle
 // burst, a sound and, for knockdowns, hit-stop + screen shake.
+//
+// Hit-stop follows the indie game-feel norm: a medium hit (water connects,
+// partial knockdown) freezes 65 ms at timeScale 0.05 with shake and a
+// 2-frame white flash at the impact point; a finisher (fire fully out)
+// freezes 110 ms. Light events (scoop start, tank full) get no hit-stop —
+// anything over ~40 ms on a light hit reads as lag, not impact.
+const HITSTOP_MEDIUM_SECONDS = 0.065;
+const HITSTOP_FINISHER_SECONDS = 0.11;
+const HIT_FLASH_SECONDS = 2 / 60; // exactly two frames at 60 fps
 
 export function scorePopup(state, x, y, z, text, sub, color, scale) {
   state.scorePopups.push({
@@ -232,6 +242,10 @@ function updateRewardFx(state, dt) {
     state.ringFlash.t += dt;
     if (state.ringFlash.t > 1.2) state.ringFlash = null;
   }
+  if (state.hitFlash) {
+    state.hitFlash.t += dt;
+    if (state.hitFlash.t >= HIT_FLASH_SECONDS) state.hitFlash = null;
+  }
 }
 
 function startDrop(state, audio) {
@@ -290,6 +304,10 @@ function resolveDropImpact(state, audio) {
   state.accuracyTotal += accuracy;
   state.hits += 1;
   state.shake = Math.max(state.shake, 0.55);
+  // 2-frame white flash at the impact point (medium-hit combo, with the
+  // hit-stop below and the shake above). World-anchored and small, so it
+  // never covers the HUD.
+  state.hitFlash = { x: impactX, y: impactY, z: terrainHeight(impactX, impactY) + 40, t: 0 };
   const healthBefore = best.health;
   const power = drop.amount * (0.55 + accuracy * 1.05);
   best.health -= power;
@@ -310,7 +328,8 @@ function resolveDropImpact(state, audio) {
     knockdownBurst(state, best, 0);
     state.ringFlash = { fireId: best.id, t: 0 };
     comboFlare(state);
-    state.hitStop = 0.09;
+    // Finisher: fire fully out — 110 ms freeze.
+    state.hitStop = Math.max(state.hitStop, HITSTOP_FINISHER_SECONDS);
     scorePopup(
       state, best.x, best.y, fireZ + 150,
       "+" + points.toLocaleString("en-US") + (directHit ? "  DIRECT HIT!" : "  KNOCKDOWN!"),
@@ -322,8 +341,10 @@ function resolveDropImpact(state, audio) {
     else audio.chime();
     if (firesOut(state) >= WORLD.fireCount) {
       // Last fire: savour it — brief slow-mo and a big banner before the
-      // grade screen replaces the scene.
-      state.slowMo = 0.35;
+      // grade screen replaces the scene. Slow-mo starts after the finisher
+      // hit-stop, so it is trimmed to 0.28 s: freeze + stretch stays near
+      // the old total instead of stacking into a long stall.
+      state.slowMo = 0.28;
       state.pendingWin = 0.95;
       state.banner = { text: "PINEFALL IS SAFE!", t: 0 };
     }
@@ -334,6 +355,9 @@ function resolveDropImpact(state, audio) {
     const dealt = Math.min(power, healthBefore);
     const points = Math.round(dealt * (1.6 + accuracy * 2.6));
     state.score += points;
+    // Medium hit: water connected but the fire survives — 65 ms freeze
+    // (with the shake and 2-frame flash set above).
+    state.hitStop = Math.max(state.hitStop, HITSTOP_MEDIUM_SECONDS);
     knockdownBurst(state, best, 0);
     scorePopup(
       state, best.x, best.y, fireZ + 140,
@@ -473,12 +497,15 @@ function updateFires(state, dt, audio) {
 }
 
 export function updateGame(state, input, audio, rawDt) {
-  // Hit-stop freezes the sim for a beat on knockdown; slow-mo stretches the
-  // final knockdown. Reward particles/popups always run on real time.
+  // Hit-stop freezes the sim for a beat on a connecting drop (65 ms medium
+  // / 110 ms finisher, timeScale 0.05); slow-mo stretches the final
+  // knockdown. Reward particles/popups always run on real time, so the
+  // flash and burst stay crisp while the world holds still. Only the time
+  // scale changes — seeded RNG and sim outcomes are untouched.
   let dt = rawDt;
   if (state.phase === "play" && state.hitStop > 0) {
     state.hitStop -= rawDt;
-    dt = rawDt * 0.06;
+    dt = rawDt * 0.05;
   } else if (state.phase === "play" && state.slowMo > 0) {
     state.slowMo -= rawDt;
     dt = rawDt * 0.35;
