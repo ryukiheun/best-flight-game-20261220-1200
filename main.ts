@@ -1,3 +1,8 @@
+// EMBERLINE entrypoint: this program hands in our firefighting seaplane game, where you
+// skim the lake to fill the tank and drop water on eight wildfires to save Pinefall.
+// It copies the game/ and screenshots/ folders beside this file into the output
+// directory, then writes dossier.json there so the judge can read the entry summary.
+// The game itself is plain static files that run offline in a desktop browser.
 // A working best-game-01 entry (Node 22, standard library only): the game is this directory's
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and
